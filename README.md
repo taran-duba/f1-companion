@@ -111,8 +111,10 @@ docs/DECISIONS.md D1):
   **not** `CarData.z` or `Position.z`, so the telemetry panel and track map explain that a
   token is needed.
 - `F1TV_TOKEN=<token>` is sent as `Authorization: Bearer` on negotiate and connect. This is
-  the F1 TV subscription token FastF1 also uses. It is **untested** (no subscription was
-  available while building), and the app never tries to obtain one.
+  the F1 TV subscription token FastF1 also uses. Instead of setting it by hand, you can sign
+  in from the dashboard: the backend runs FastF1's sign-in and saves only the token (see
+  [docs/SETUP.md](docs/SETUP.md)). That path has been used successfully with an F1 TV Premium
+  account; the bare `F1TV_TOKEN` env var is otherwise untested.
 - `F1_TRANSPORT=legacy` uses the original `/signalr` protocol verbatim.
 
 Reconnects use exponential backoff with jitter; a stalled socket (no frames for 30 s) is

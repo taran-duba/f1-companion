@@ -79,8 +79,10 @@ echo 'NEXT_PUBLIC_API_URL=http://localhost:8000' > frontend/.env.local
 
 Open the source panel (the source chip at the top right) and use the F1 TV section:
 
-- **Sign in** with your F1 account email and password. The backend exchanges them for a
-  token and keeps only the token. The password is never stored.
+- **Sign in** with your F1 account email and password. The backend passes them to FastF1's
+  sign-in (the same flow as `fastf1 auth f1tv --authenticate`), gets the F1 TV subscription
+  token and keeps only the token. The password is never stored. An account without an active
+  F1 TV subscription is rejected with FastF1's message.
 - **Or paste a token** you already have.
 
 The token is saved to `data/credentials.json` (file mode 0600, gitignored) and is never sent
@@ -155,6 +157,11 @@ remove it from history. Deleting the file in a later commit isn't enough.
   directory, as in the commands above.
 - **Telemetry and track map say they need a token.** You are in live mode without
   `F1TV_TOKEN`. Add it (step 3) and restart, or switch to the demo.
+- **The panel says Connected but telemetry still says it needs a token.** F1 accepts any
+  token for timing and silently leaves out telemetry if it isn't a valid subscription token.
+  A real one is a JWT: three dot-separated parts, starting `eyJ`. Use **Replace** in the F1 TV
+  panel and sign in with your email and password rather than pasting. Tokens also expire, so
+  sign in again if telemetry stops later.
 - **Live connects but there is no timing.** No session is running. Try the demo.
 - **FastF1 says it needs a login.** Set `F1_USERNAME` and `F1_PASSWORD`, or run the
   `fastf1 auth` command above.

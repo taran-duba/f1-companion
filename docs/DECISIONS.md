@@ -30,7 +30,9 @@ mechanism: it sends the F1 TV `subscriptionToken` as `Authorization: Bearer`).
   protocol verbatim and will 401 without a token.
 - Optional `F1TV_TOKEN` env var: when set it is sent as
   `Authorization: Bearer <token>` on negotiate and connect. Untested — I don't
-  have a subscription. Nothing tries to obtain a token automatically.
+  have a subscription. The env var path does not obtain a token itself; the dashboard's
+  Sign in does, by calling FastF1's sign-in (the app's own call to the older
+  `api.formula1.com` endpoint returned 403 and was removed).
 - Without a token, live mode shows timing tower, header, race control and
   weather; telemetry and track map show an explicit "requires F1 TV token"
   state instead of blank panels.
