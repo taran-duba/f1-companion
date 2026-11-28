@@ -253,15 +253,20 @@ export function F1TvAccount({ status }: { status: ServerStatus | null }) {
           <summary className="inline-flex min-h-11 items-center gap-2 font-semibold text-accent underline-offset-4 hover:underline">
             Where do I find a token to paste?
           </summary>
-          <ol className="mt-1 ml-5 list-decimal space-y-1 text-muted">
-            <li>Sign in at f1tv.formula1.com with your subscription account.</li>
-            <li>
-              Open your browser&apos;s developer tools and find a request to F1 TV&apos;s API (Network tab).
-            </li>
-            <li>
-              Copy the value after <code className="font-mono text-text">Authorization: Bearer</code>, then paste it above.
-            </li>
-          </ol>
+          <div className="mt-1 grid gap-2 text-muted">
+            <p>
+              <span className="font-semibold text-text">Signing in above is easier:</span> it fetches the right token for you.
+            </p>
+            <p>
+              To paste one, it has to be your F1 TV <em>subscription token</em>: one long value in three parts separated by dots,
+              starting <code className="font-mono text-text">eyJ</code>. Other long values from F1&apos;s site (session IDs, other
+              cookies) look similar but won&apos;t work. Timing still shows, and car telemetry stays empty.
+            </p>
+            <p>
+              You can find it in your F1 login session cookie on formula1.com, after signing in. That cookie holds a JSON value
+              (URL-encoded) and the token is its <code className="font-mono text-text">subscriptionToken</code> field.
+            </p>
+          </div>
           <p className="mt-2 text-faint">
             Tokens expire. If car telemetry stops working, sign in again (or paste a fresh token) here: no restart needed.
           </p>
