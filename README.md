@@ -224,7 +224,7 @@ Either way: keep it private. The F1 feed is for personal use; don't expose it pu
 
 ## Known limitations
 
-- Live car telemetry and positions need an F1 TV token; the token path is untested.
+- Live car telemetry and positions need an F1 TV token (sign in from the dashboard, or set `F1TV_TOKEN`).
 - FastF1 loading needs an F1 TV login (FastF1's requirement); without it only the error
   message is shown. The converter is tested on a synthetic FastF1-shaped session.
 - The track map is traced from car positions, so it appears after a car completes a clean
