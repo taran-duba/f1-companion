@@ -23,8 +23,8 @@ export function PitStops({ state, selected, onSelect }: { state: TimingState; se
   const rowH = avail != null ? Math.max(16, Math.min(40, Math.floor((avail - 14) / rows.length))) : null;
   const dense = rowH != null && rowH < 28;
   return (
-    <div ref={fitRef} className={`@container flex flex-col gap-3 ${avail != null ? "h-full overflow-hidden" : ""}`}>
-      <div data-fit-reserve className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1 text-small" aria-live="polite">
+    <div ref={fitRef} className={`@container flex flex-col gap-3 ${avail != null ? "h-full overflow-y-auto" : ""}`}>
+      <div data-fit-reserve className="flex min-h-8 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-small" aria-live="polite">
         <span className="font-semibold text-muted">In the lane</span>
         {lane.length ? (
           lane.map((r) => (
