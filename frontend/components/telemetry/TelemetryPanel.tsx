@@ -3,7 +3,8 @@
 import { useMemo, useState } from "react";
 import { OpenSources } from "../sources/OpenSources";
 import { useFit } from "@/lib/fit";
-import { useStream } from "@/lib/store";
+import { useNow, useStream, useTimingStream } from "@/lib/store";
+import { sampleAt } from "@/lib/telemetry";
 import type { TimingState } from "@/lib/types";
 import { EmptyState } from "../Panel";
 import { DriverLine } from "./DriverLine";
@@ -51,7 +52,12 @@ function TelemetryBody({ state, num, windowMs, onWindow, paused, compact, fill }
   const { samples, backfilled, error } = useTelemetryBuffer(state, num);
   const driver = state.DriverList?.[num];
   const code = driver?.Tla ?? num;
-  const latest = samples[samples.length - 1] ?? null;
+  // Live, the buffer runs past the playhead (the chart clips it), so the readouts take the sample
+  // at the playhead to agree with the chart's edge and the cars, and tick between patches.
+  const stream = useTimingStream();
+  const live = useStream().status?.source.kind === "live";
+  useNow(live ? 250 : 60_000);
+  const latest = sampleAt(samples, stream?.playheadMs() ?? null);
   // 2026 on: overtake mode is open to a car within a second of the one ahead (the tower's battle rule).
   const aero = useMemo<AeroInfo>(() => {
     const row = towerRows(state).find((r) => r.num === num);

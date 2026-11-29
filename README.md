@@ -73,6 +73,12 @@ Everything here is saved in the browser (localStorage), per device.
 - **TV delay.** While the source is live, hold everything back N seconds (0–300) so the tower,
   flags, radio and alerts line up with your broadcast instead of spoiling it. The "Sync" chip
   appears in the top bar in live mode. Replays are never delayed.
+- **Smooth live motion.** A live feed is always held back at least 2.5 s, even with no TV delay.
+  F1 sends car data in bursts about a second apart, so without that buffer the cars would lurch
+  forward once a second. With it they glide along their real path and the telemetry chart
+  scrolls steadily. Replays and the demo race are not buffered, and reduced-motion settings turn
+  the gliding off. (Restart the backend after updating: it now passes on every position sample
+  in each burst, not just the newest. A restart resets the source, so re-pick Live afterwards.)
 - **Alerts.** Overtakes, pit stops (with the tyre change), fastest lap, flags and safety cars,
   stewards' decisions, retirements and team radio, each set to off / favourites / everyone.
 - **Tower.** Click the Interval header to swap between interval and gap to the leader. A ±

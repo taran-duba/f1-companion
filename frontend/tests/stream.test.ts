@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { SMOOTH_MS } from "@/lib/motion";
 import { TimingStream, type EventSourceLike } from "@/lib/stream";
 
 class FakeES implements EventSourceLike {
@@ -212,5 +213,132 @@ describe("TimingStream TV delay", () => {
     t.advance(5_000);
     t.fireTimer();
     expect(t.stream.snapshot.state).toEqual({ A: 9 });
+  });
+});
+
+describe("TimingStream smoothing buffer", () => {
+  let t: ReturnType<typeof setup>;
+  const live = { source: { kind: "live", state: "connected" } };
+  const demo = { source: { kind: "demo", state: "playing" } };
+  const T0 = Date.UTC(2026, 10, 29, 13, 0, 0);
+  const iso = (ms: number) => new Date(T0 + ms).toISOString();
+  const car = (x: number, y = 200) => ({ X: x, Y: y, Z: 0, Status: "OnTrack" });
+  beforeEach(() => {
+    t = setup();
+  });
+
+  it("holds live back by SMOOTH_MS with no TV delay, but shows the first snapshot at once", () => {
+    t.stream.start();
+    t.es().emit("status", live);
+    t.es().emit("snapshot", snap(1, { A: 1 }));
+    expect(t.stream.snapshot.state).toEqual({ A: 1 });
+    expect(t.stream.snapshot.pendingUntil).toBeNull();
+    expect(t.stream.snapshot.delayMs).toBe(SMOOTH_MS);
+
+    t.es().emit("patch", { seq: 2, changes: { A: 2 } });
+    expect(t.stream.snapshot.state).toEqual({ A: 1 });
+    t.advance(SMOOTH_MS - 1);
+    t.stream.setDelay(0); // re-drains: not due yet
+    expect(t.stream.snapshot.state).toEqual({ A: 1 });
+    t.advance(1);
+    t.stream.setDelay(0);
+    expect(t.stream.snapshot.state).toEqual({ A: 2 });
+  });
+
+  it("a TV delay longer than the buffer still wins", () => {
+    t.stream.setDelay(10_000);
+    t.stream.start();
+    t.es().emit("status", live);
+    t.es().emit("snapshot", snap(1, { A: 1 }));
+    expect(t.stream.snapshot.delayMs).toBe(10_000);
+  });
+
+  it("does not hold a replay back, and has no playhead for it", () => {
+    t.stream.start();
+    t.es().emit("status", demo);
+    t.es().emit("snapshot", snap(1, { A: 1 }));
+    t.es().emit("patch", { seq: 2, changes: { A: 2, Position: { Timestamp: iso(0), Entries: { "44": car(1) } } } });
+    expect(t.stream.snapshot.state).toMatchObject({ A: 2 });
+    expect(t.stream.snapshot.delayMs).toBe(0);
+    expect(t.stream.playheadMs()).toBeNull();
+  });
+
+  it("records positions as they arrive, ahead of the delayed state", () => {
+    t.stream.start();
+    t.es().emit("status", live);
+    t.es().emit("snapshot", snap(1, { Position: { Timestamp: iso(0), Entries: { "44": car(100) } } }));
+    expect(t.stream.playheadMs()).toBeNull(); // a snapshot alone does not start the clock
+
+    t.advance(250);
+    t.es().emit("patch", { seq: 2, changes: { Position: { Timestamp: iso(240), Entries: { "44": car(200) } } } });
+    // The screen still shows the first position...
+    expect(t.stream.snapshot.state?.Position?.Entries["44"].X).toBe(100);
+    // ...but the buffer already holds both, so the car can move toward the new one.
+    expect(t.stream.motion.positionAt("44", T0 + 120)).toEqual([150, 200]);
+    // The playhead trails the newest sample by the buffer.
+    expect(t.stream.playheadMs()).toBe(T0 + 240 - SMOOTH_MS);
+    t.advance(100);
+    expect(t.stream.playheadMs()).toBe(T0 + 240 - SMOOTH_MS + 100);
+  });
+
+  it("records every sample of a batch, not just the newest", () => {
+    t.stream.start();
+    t.es().emit("status", live);
+    t.es().emit("snapshot", snap(1, {}));
+    t.advance(300);
+    t.es().emit("patch", {
+      seq: 2,
+      changes: {
+        Position: {
+          Timestamp: iso(750),
+          Entries: { "44": car(40) },
+          Samples: [
+            { Timestamp: iso(0), Entries: { "44": [10, 200] } },
+            { Timestamp: iso(250), Entries: { "44": [20, 200] } },
+            { Timestamp: iso(500), Entries: { "44": [30, 200] } },
+            { Timestamp: iso(750), Entries: { "44": [40, 200] } },
+          ],
+        },
+      },
+    });
+    expect(t.stream.motion.positionAt("44", T0 + 125)).toEqual([15, 200]);
+    expect(t.stream.motion.positionAt("44", T0 + 625)).toEqual([35, 200]);
+    // The clock still comes from the batch's newest timestamp.
+    expect(t.stream.playheadMs()).toBe(T0 + 750 - SMOOTH_MS);
+  });
+
+  it("draws for the animation frame's time, not for a callback that ran late", () => {
+    t.stream.start();
+    t.es().emit("status", live);
+    t.es().emit("snapshot", snap(1, {}));
+    t.advance(250);
+    t.es().emit("patch", { seq: 2, changes: { Position: { Timestamp: iso(240), Entries: { "44": car(200) } } } });
+    const now = t.stream.playheadMs()!;
+    vi.spyOn(performance, "now").mockReturnValue(5_000);
+    try {
+      expect(t.stream.playheadMs(5_000)).toBe(now); // on time
+      expect(t.stream.playheadMs(4_990)).toBe(now - 10); // ran 10 ms after its frame
+      expect(t.stream.playheadMs(1_000)).toBe(now - 100); // capped (a tab that was in the background)
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("takes the clock from CarData too, skips the garage, and restarts on a new snapshot", () => {
+    t.stream.start();
+    t.es().emit("status", live);
+    t.es().emit("snapshot", snap(1, {}));
+    t.advance(300);
+    t.es().emit("patch", {
+      seq: 2,
+      changes: { CarData: { Utc: iso(100), Cars: {} }, Position: { Timestamp: iso(100), Entries: { "1": car(0, 0), "2": car(5) } } },
+    });
+    expect(t.stream.playheadMs()).not.toBeNull();
+    expect(t.stream.motion.positionAt("1", T0 + 100)).toBeNull();
+    expect(t.stream.motion.positionAt("2", T0 + 100)).toEqual([5, 200]);
+
+    t.es().emit("snapshot", snap(3, {}));
+    expect(t.stream.playheadMs()).toBeNull();
+    expect(t.stream.motion.positionAt("2", T0 + 100)).toBeNull();
   });
 });

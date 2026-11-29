@@ -156,7 +156,12 @@ export interface TimingState {
   TimingAppData?: { Lines?: Record<string, { Stints?: Stint[] | Record<string, Stint>; GridPos?: string; Line?: number }> };
   RaceControlMessages?: { Messages?: RaceControlMessage[] | Record<string, RaceControlMessage> };
   CarData?: { Utc: string | null; Cars: Record<string, CarSample> };
-  Position?: { Timestamp: string | null; Entries: Record<string, { X: number; Y: number; Z: number; Status: string }> };
+  Position?: {
+    Timestamp: string | null;
+    Entries: Record<string, { X: number; Y: number; Z: number; Status: string }>;
+    /** Live patches only: every timed sample since the previous patch (read by stream.ts on arrival, not used from state). */
+    Samples?: { Timestamp: string; Entries: Record<string, [number, number]> }[];
+  };
   Derived?: { LapHistory?: Record<string, LapRecord[] | Record<string, LapRecord>>; TrackMap?: TrackMap };
   Feed?: FeedInfo;
   [topic: string]: unknown;

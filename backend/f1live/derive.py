@@ -129,6 +129,8 @@ class Derived:
         self.position_seen = False
         # Recent (utc, x, y) per car, to place timing events on the circuit.
         self._pos_hist: dict[str, deque] = {}
+        # Every timed sample in the latest Position message (see :meth:`on_position`).
+        self.last_position_samples: list[dict] = []
         self._marks: dict[str, list[tuple[float, float]]] = {k: [] for k in MARKER_KEYS}
         self.markers_changed = False
 
@@ -369,13 +371,21 @@ class Derived:
 
     # -- positions ---------------------------------------------------------
     def on_position(self, decoded: dict, timing_lines: dict) -> tuple[dict | None, bool]:
-        """Process decoded Position. Returns (latest public value, outline_changed)."""
+        """Process decoded Position. Returns (latest public value, outline_changed).
+
+        One live message carries a second or so of samples, a few timed items. The public value
+        keeps only the newest, but every item is also kept in ``last_position_samples`` as
+        ``{"Timestamp", "Entries": {num: [x, y]}}`` (garage samples dropped), so the browser can
+        move the cars along the whole path instead of between one point per second.
+        """
+        self.last_position_samples = []
         items = decoded.get("Position") if isinstance(decoded, dict) else None
         if not isinstance(items, list) or not items:
             return None, False
         latest: dict[str, dict] = {}
         latest_ts = None
         changed = False
+        samples: list[dict] = []
         for item in items:
             if not isinstance(item, dict):
                 continue
@@ -385,6 +395,7 @@ class Derived:
             latest_ts = item.get("Timestamp") or latest_ts
             ts_dt = parse_iso(item["Timestamp"]) if isinstance(item.get("Timestamp"), str) else None
             ts = ts_dt.timestamp() if ts_dt else None
+            sample_entries: dict[str, list] = {}
             for num, e in entries.items():
                 if not isinstance(e, dict):
                     continue
@@ -393,14 +404,18 @@ class Derived:
                     continue
                 latest[num] = {"X": x, "Y": y, "Z": e.get("Z", 0), "Status": e.get("Status", "")}
                 if ts is not None and not (x == 0 and y == 0):
+                    sample_entries[num] = [x, y]
                     hist = self._pos_hist.setdefault(num, deque(maxlen=POSITION_HISTORY))
                     if hist and ts < hist[-1][0]:
                         hist.clear()  # time went backwards: a seek
                     hist.append((ts, float(x), float(y)))
                 if not self.outline_closed:
                     changed |= self._trace_outline(num, float(x), float(y), timing_lines.get(num) or {}, e)
+            if sample_entries:
+                samples.append({"Timestamp": item["Timestamp"], "Entries": sample_entries})
         if not latest:
             return None, changed
+        self.last_position_samples = samples
         self.position_seen = True
         return {"Timestamp": latest_ts, "Entries": latest}, changed
 

@@ -5,13 +5,19 @@ import { carDescription, type CarMarker, type LabelSide } from "@/lib/trackmap";
 
 /**
  * Cars are zero-size anchors translated in container-query units (the parent is a size
- * container the size of the map), so moving between 2 Hz samples is a cheap transform
- * transition. globals.css zeroes the transition under prefers-reduced-motion. Dots and labels
- * live in separate layers with identical anchors, so every label paints above every dot.
+ * container the size of the map). Dots and labels live in separate layers with identical
+ * anchors, so every label paints above every dot.
+ *
+ * Two ways to move them. Live (`smooth`): useCarMotion sets the transform every frame from
+ * the interpolated path, so React leaves `transform` alone and there is no CSS transition.
+ * Otherwise (replays, reduced motion): each new sample is a cheap transform transition, which
+ * globals.css zeroes under prefers-reduced-motion.
  */
-const ANCHOR = "absolute left-0 top-0 size-0 transition-transform duration-[450ms] ease-linear";
+const ANCHOR = "absolute left-0 top-0 size-0";
+const GLIDE = " transition-transform duration-[450ms] ease-linear";
 
-function anchorStyle(car: CarMarker): React.CSSProperties {
+function anchorStyle(car: CarMarker, smooth: boolean): React.CSSProperties | undefined {
+  if (smooth) return undefined;
   return { transform: `translate(${car.left.toFixed(2)}cqw, ${car.top.toFixed(2)}cqh)` };
 }
 
@@ -24,10 +30,13 @@ export function dotSize(selected: boolean): number {
 export const CarDot = memo(function CarDot({
   car,
   selected,
+  smooth,
   onSelect,
 }: {
   car: CarMarker;
   selected: boolean;
+  /** Position is driven per frame by useCarMotion, not by React. */
+  smooth: boolean;
   onSelect: (num: string) => void;
 }) {
   const hollow = car.state !== "running";
@@ -35,7 +44,11 @@ export const CarDot = memo(function CarDot({
   const description = carDescription(car) + (car.leader ? ", leader" : "") + (selected ? ", selected" : "");
 
   return (
-    <li className={`${ANCHOR} ${selected ? "z-20" : car.leader ? "z-10" : ""}`} style={anchorStyle(car)}>
+    <li
+      data-car={car.num}
+      className={`${ANCHOR}${smooth ? "" : GLIDE} ${selected ? "z-20" : car.leader ? "z-10" : ""}`}
+      style={anchorStyle(car, smooth)}
+    >
       <button
         type="button"
         aria-label={description}
@@ -74,15 +87,18 @@ export const CarLabel = memo(function CarLabel({
   selected,
   label,
   side,
+  smooth,
 }: {
   car: CarMarker;
   selected: boolean;
   label: string;
   side: LabelSide;
+  /** Position is driven per frame by useCarMotion, not by React. */
+  smooth: boolean;
 }) {
   const hollow = car.state !== "running";
   return (
-    <div className={ANCHOR} style={anchorStyle(car)}>
+    <div data-car={car.num} className={`${ANCHOR}${smooth ? "" : GLIDE}`} style={anchorStyle(car, smooth)}>
       <span
         className={`num absolute whitespace-nowrap rounded-chip px-1 text-micro font-semibold ${
           selected ? "bg-select text-bg" : hollow ? "bg-bg/85 text-faint" : "bg-bg/85 text-muted"

@@ -13,6 +13,8 @@ Public state layout (what the browser receives)::
       "ExtrapolatedClock": {...}, "Heartbeat": {...}, ...other raw topics,
       "CarData":  {"Utc": str, "Cars": {num: {rpm, speed, gear, throttle, brake, drs}}},
       "Position": {"Timestamp": str, "Entries": {num: {X, Y, Z, Status}}},
+                  (patches only: "Samples": [{"Timestamp": str, "Entries": {num: [x, y]}}], every
+                   timed item since the previous patch, oldest first; not part of a snapshot)
       "Derived":  {"LapHistory": {num: [lap, ...]}, "TrackMap": {...}},
       "Feed":     {"t": float, "utc": str, "telemetry": bool, "position": bool,
                    "messages": int, "errors": int}
@@ -35,6 +37,9 @@ from .messages import Message, parse_iso
 
 log = logging.getLogger(__name__)
 
+# Position samples held for the next patch (a few seconds' worth; the hub drains every 200 ms).
+MAX_PENDING_SAMPLES = 40
+
 # Raw topics we keep in memory but never ship to the browser.
 _PRIVATE_TOPICS = {"CarData.z", "Position.z", "CarData", "Position"}
 
@@ -55,6 +60,8 @@ class StateStore:
         self.feed: dict[str, Any] = {"t": 0.0, "utc": None, "telemetry": False, "position": False,
                                      "messages": 0, "errors": 0}
         self._pending: dict[str, Any] = {}
+        # Position samples not yet sent: every timed item since the last drain, oldest first.
+        self._pending_samples: list[dict] = []
         self.generation += 1
 
     # -- ingest ------------------------------------------------------------
@@ -95,6 +102,8 @@ class StateStore:
             if latest:
                 self.position = latest
                 self._mark("Position", latest)
+                self._pending_samples.extend(self.derived.last_position_samples)
+                del self._pending_samples[:-MAX_PENDING_SAMPLES]
                 self._feed_flag("position", True)
             if outline_changed:
                 self._mark("Derived", {"TrackMap": self.derived.track_map()}, replace_key="TrackMap")
@@ -159,6 +168,10 @@ class StateStore:
             return None
         delta = self._pending
         self._pending = {}
+        if self._pending_samples and isinstance(delta.get("Position"), dict):
+            # Sent whole, outside the merged delta: a list the browser reads as it arrives.
+            delta["Position"]["Samples"] = self._pending_samples
+            self._pending_samples = []
         delta.setdefault("Feed", {})
         if isinstance(delta["Feed"], dict):
             delta["Feed"].update({"t": self.feed["t"], "utc": self.feed["utc"],

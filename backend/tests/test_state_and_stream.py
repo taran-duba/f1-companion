@@ -57,6 +57,58 @@ def test_telemetry_is_decoded_and_raw_z_never_public():
     assert store.drain_delta()["CarData"]["Cars"]["4"]["speed"] == 312
 
 
+def _pos_item(ts, **cars):
+    return {"Timestamp": ts, "Entries": {n: {"X": x, "Y": y, "Z": 0, "Status": "OnTrack"} for n, (x, y) in cars.items()}}
+
+
+def _pos_msg(*items):
+    return Message(1, "Position.z", encode_z({"Position": list(items)}))
+
+
+def test_position_patch_carries_every_timed_sample_of_the_message():
+    store = StateStore()
+    store.drain_delta()
+    store.apply_message(_pos_msg(
+        _pos_item("2026-01-01T00:00:00.000Z", **{"1": (10, 20), "2": (0, 0)}),  # car 2 is in the garage
+        _pos_item("2026-01-01T00:00:00.250Z", **{"1": (15, 20)}),
+        _pos_item("2026-01-01T00:00:00.500Z", **{"1": (20, 21)}),
+    ))
+    pos = store.drain_delta()["Position"]
+    # The public value is still just the newest sample...
+    assert pos["Timestamp"] == "2026-01-01T00:00:00.500Z"
+    assert pos["Entries"]["1"]["X"] == 20
+    # ...and every timed item rides along, oldest first, garage dropped, as compact [x, y].
+    assert [s["Timestamp"] for s in pos["Samples"]] == [
+        "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.250Z", "2026-01-01T00:00:00.500Z"]
+    assert pos["Samples"][0]["Entries"] == {"1": [10, 20]}
+    assert pos["Samples"][2]["Entries"] == {"1": [20, 21]}
+    # Sent once, and never part of a snapshot.
+    assert store.drain_delta() is None
+    assert "Samples" not in store.snapshot()["Position"]
+
+
+def test_position_samples_from_messages_in_one_flush_accumulate_in_order():
+    store = StateStore()
+    store.drain_delta()
+    store.apply_message(_pos_msg(_pos_item("2026-01-01T00:00:00.000Z", **{"1": (1, 1)}),
+                                 _pos_item("2026-01-01T00:00:00.250Z", **{"1": (2, 1)})))
+    store.apply_message(_pos_msg(_pos_item("2026-01-01T00:00:01.000Z", **{"1": (5, 1)})))
+    samples = store.drain_delta()["Position"]["Samples"]
+    assert [s["Timestamp"][-7:] for s in samples] == ["00.000Z", "00.250Z", "01.000Z"]
+
+
+def test_position_samples_are_capped_and_dropped_on_reset():
+    from f1live.state import MAX_PENDING_SAMPLES
+    store = StateStore()
+    for i in range(MAX_PENDING_SAMPLES + 10):
+        store.apply_message(_pos_msg(_pos_item(f"2026-01-01T00:{i // 60:02d}:{i % 60:02d}.000Z", **{"1": (i + 1, 1)})))
+    assert len(store.drain_delta()["Position"]["Samples"]) == MAX_PENDING_SAMPLES
+    store.apply_message(_pos_msg(_pos_item("2026-01-01T01:00:00.000Z", **{"1": (7, 7)})))
+    store.reset()
+    store.apply_message(Message(1, "LapCount", {"CurrentLap": 1}))
+    assert "Position" not in store.drain_delta()
+
+
 def test_bad_message_counts_error_and_keeps_going():
     store = StateStore()
     store.apply_message(Message(1, "Position.z", "%%%"))

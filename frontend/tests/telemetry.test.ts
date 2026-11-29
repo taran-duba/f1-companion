@@ -8,6 +8,7 @@ import {
   linePath,
   mergeBackfill,
   parseUtc,
+  sampleAt,
   summarise,
   toSample,
   trim,
@@ -32,6 +33,22 @@ describe("parseUtc", () => {
     expect(parseUtc("2024-05-26T13:04:05")).toBe(Date.UTC(2024, 4, 26, 13, 4, 5));
     expect(parseUtc(null)).toBeNull();
     expect(parseUtc("nope")).toBeNull();
+  });
+});
+
+describe("sampleAt", () => {
+  const buf = [s(1000, 100), s(1250, 120), s(1500, 140), s(1750, 160)];
+
+  it("reads out the newest sample not after the playhead, never one ahead of it", () => {
+    expect(sampleAt(buf, 1500)!.speed).toBe(140);
+    expect(sampleAt(buf, 1499)!.speed).toBe(120);
+    expect(sampleAt(buf, 9999)!.speed).toBe(160);
+  });
+
+  it("is the newest sample with no playhead, and the first when the playhead is before them all", () => {
+    expect(sampleAt(buf, null)!.speed).toBe(160);
+    expect(sampleAt(buf, 10)!.speed).toBe(100);
+    expect(sampleAt([], 1000)).toBeNull();
   });
 });
 

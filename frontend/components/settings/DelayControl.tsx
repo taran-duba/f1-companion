@@ -1,8 +1,12 @@
 "use client";
 
 import { useId } from "react";
+import { SMOOTH_MS } from "@/lib/motion";
 import { MAX_DELAY_SEC, usePrefs } from "@/lib/prefs";
 import { useStream } from "@/lib/store";
+
+/** The built-in live buffer, in seconds (1.5). Always in force, whatever the TV delay says. */
+const SMOOTH_SEC = SMOOTH_MS / 1000;
 
 const STEP =
   "num inline-flex min-h-11 min-w-12 items-center justify-center rounded-chip border border-line-control px-2 text-small font-semibold text-text transition-colors duration-150 hover:bg-raised disabled:cursor-not-allowed disabled:opacity-40";
@@ -63,9 +67,9 @@ export function DelayControl({ compact = false }: { compact?: boolean }) {
             : "Applies to live timing. Replays are already in your hands."
           : pendingUntil
             ? "Holding the feed back to match your TV…"
-            : d > 0
+            : d > SMOOTH_SEC
               ? `Live timing is ${d} s behind real time.`
-              : "Live timing is real time, usually ahead of a TV broadcast."}
+              : `Live timing is held back ${SMOOTH_SEC} s so the cars and telemetry move smoothly. A TV broadcast is usually further behind.`}
       </p>
       {!compact && (
         <p className="max-w-[60ch] text-small text-faint">

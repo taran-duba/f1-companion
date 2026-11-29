@@ -227,6 +227,12 @@ function carState(line: { InPit?: boolean; Retired?: boolean; Stopped?: boolean 
   return "running";
 }
 
+/** A feed point as [left, top] percent of the map box. */
+export function toPct(view: MapView, x: number, y: number): [number, number] {
+  const [vx, vy] = toView(view, x, y);
+  return [clampPct((vx / view.width) * 100), clampPct((vy / view.height) * 100)];
+}
+
 /** Car markers ordered by race position (unknown positions last), for DOM/tab order. */
 export function carMarkers(state: TimingState, view: MapView): CarMarker[] {
   const lines = state.TimingData?.Lines ?? {};
@@ -236,7 +242,7 @@ export function carMarkers(state: TimingState, view: MapView): CarMarker[] {
     const d = drivers[num];
     const line = lines[num];
     const pos = Number(line?.Position);
-    const [vx, vy] = toView(view, x, y);
+    const [left, top] = toPct(view, x, y);
     return {
       num,
       code: d?.Tla ?? num,
@@ -245,8 +251,8 @@ export function carMarkers(state: TimingState, view: MapView): CarMarker[] {
       position: Number.isFinite(pos) && pos > 0 ? pos : null,
       state: carState(line, entries[num]?.Status),
       leader: false,
-      left: clampPct((vx / view.width) * 100),
-      top: clampPct((vy / view.height) * 100),
+      left,
+      top,
     };
   });
   cars.sort((a, b) => (a.position ?? 999) - (b.position ?? 999) || a.num.localeCompare(b.num, undefined, { numeric: true }));

@@ -7,12 +7,18 @@
  *   EventSource retry is disabled by closing on error), so a dead backend
  *   doesn't get hammered and the UI can show "Reconnecting in N s".
  * - Patches carry a `seq`; any patch not newer than the snapshot is ignored.
- * - TV delay: while the source is live, snapshots and patches can be held back a set
- *   number of seconds so the screen lines up with a delayed broadcast. Connection and
- *   source status are never delayed. With no delay everything applies synchronously.
+ * - Delay: while the source is live, snapshots and patches are held back, by the TV delay
+ *   if one is set (so the screen lines up with a delayed broadcast) and never by less than
+ *   SMOOTH_MS (so there is always a newer sample for the cars to glide toward; see motion.ts).
+ *   Connection and source status are never delayed. Anything that is not live applies
+ *   synchronously.
+ * - Motion: car positions are also recorded as they arrive, ahead of the delayed state,
+ *   so the map can interpolate between them (`motion`, `playheadMs`).
  */
 
 import { merge } from "./merge";
+import { MotionBuffer, SMOOTH_MS } from "./motion";
+import { parseUtc } from "./telemetry";
 import type { ConnectionState, ServerStatus, TimingState } from "./types";
 
 export interface EventSourceLike {
@@ -59,6 +65,14 @@ export interface StreamOptions {
 
 type Listener = () => void;
 
+/** The Position topic as it appears in a snapshot or patch (partial in a patch). */
+type PositionTopic = {
+  Timestamp?: string | null;
+  Entries?: Record<string, { X?: number; Y?: number }>;
+  /** Patches only: every timed sample since the previous patch, oldest first, as [x, y] per car. */
+  Samples?: { Timestamp?: string; Entries?: Record<string, [number, number]> }[];
+};
+
 export class TimingStream {
   private es: EventSourceLike | null = null;
   private timer: unknown = null;
@@ -71,6 +85,8 @@ export class TimingStream {
   private delayMs = 0;
   private queue: Queued[] = [];
   private drainTimer: unknown = null;
+  /** Car positions by feed time, filled on arrival (ahead of the delayed state). */
+  readonly motion = new MotionBuffer();
   private snap: StreamSnapshot = {
     state: null,
     status: null,
@@ -126,6 +142,7 @@ export class TimingStream {
     this.timer = null;
     this.clearDrain();
     this.queue = [];
+    this.motion.clear();
     this.es?.close();
     this.es = null;
     this.emit({ connection: "closed", retryAt: null, pendingUntil: null });
@@ -150,9 +167,41 @@ export class TimingStream {
     this.drain();
   }
 
-  /** Only a live feed is delayed: a replay is already under your control. */
+  private isLive(): boolean {
+    return this.snap.status?.source?.kind === "live";
+  }
+
+  /**
+   * Only a live feed is delayed: a replay is already under your control. Live is never held
+   * back by less than SMOOTH_MS, which is what lets the cars move toward a sample that is
+   * already here.
+   */
   private effectiveDelay(): number {
-    return this.snap.status?.source?.kind === "live" ? this.delayMs : 0;
+    return this.isLive() ? Math.max(this.delayMs, SMOOTH_MS) : 0;
+  }
+
+  /**
+   * When a queued item is due. With nothing on screen yet, the first snapshot waits only for
+   * a TV delay, not for the smoothing buffer: there is nothing to smooth, and the page
+   * should not sit empty for a moment on every connect.
+   */
+  private dueAt(item: Queued, delay: number): number {
+    if (item.kind === "snapshot" && !this.snap.state) return item.at + (this.isLive() ? this.delayMs : 0);
+    return item.at + delay;
+  }
+
+  /**
+   * Feed time (epoch ms) the smooth views should draw now, or null when not smoothing.
+   *
+   * From a requestAnimationFrame callback, pass its timestamp: the view is then drawn for the
+   * frame's own time, not for whenever the callback happened to run. Without this, a callback
+   * that React work delayed by a few ms draws the cars ahead and the next one draws them
+   * back on time, which shows as a hitch.
+   */
+  playheadMs(frameTs?: number): number | null {
+    if (!this.isLive()) return null;
+    const late = frameTs == null ? 0 : Math.min(100, Math.max(0, performance.now() - frameTs));
+    return this.motion.playhead(this.o.now() - late, this.snap.delayMs);
   }
 
   private clearDrain() {
@@ -165,15 +214,16 @@ export class TimingStream {
     this.clearDrain();
     const delay = this.effectiveDelay();
     const now = this.o.now();
-    while (this.queue.length && this.queue[0].at + delay <= now) this.applyQueued(this.queue.shift()!);
+    this.motion.setDelay(delay);
+    while (this.queue.length && this.dueAt(this.queue[0], delay) <= now) this.applyQueued(this.queue.shift()!);
     const next = this.queue[0];
-    const pendingUntil = next && !this.snap.state ? next.at + delay : null;
+    const pendingUntil = next && !this.snap.state ? this.dueAt(next, delay) : null;
     if (delay !== this.snap.delayMs || pendingUntil !== this.snap.pendingUntil) this.emit({ delayMs: delay, pendingUntil });
     if (next) {
       this.drainTimer = this.o.setTimer(() => {
         this.drainTimer = null;
         this.drain();
-      }, Math.max(0, next.at + delay - now));
+      }, Math.max(0, this.dueAt(next, delay) - now));
     }
   }
 
@@ -228,6 +278,10 @@ export class TimingStream {
       const { seq, state } = body as { seq: number; state: TimingState };
       this.connSnapshot = true;
       const now = this.o.now();
+      // New basis: forget the old samples and clock. The snapshot's own positions seed the
+      // buffer but not the clock (they may be old), so the first patch starts it.
+      this.motion.clear();
+      this.recordPositions(state?.Position, null);
       this.emit({ connection: "open", attempts: 0, retryAt: null, lastEventAt: now });
       this.queue.push({ at: now, kind: "snapshot", seq: typeof seq === "number" ? seq : 0, state });
       this.drain();
@@ -237,6 +291,11 @@ export class TimingStream {
       const body = parse(ev.data) as { seq?: number; changes?: Record<string, unknown> } | null;
       if (!body || typeof body.changes !== "object" || body.changes === null) return;
       const now = this.o.now();
+      // Positions are recorded now, not when the delayed patch is applied: the map needs the
+      // samples that are ahead of what is on screen.
+      this.recordPositions(body.changes.Position as PositionTopic | undefined, now);
+      const carUtc = parseUtc((body.changes.CarData as { Utc?: string } | undefined)?.Utc);
+      if (carUtc != null) this.motion.noteArrival(carUtc, now);
       // Recorded without an emit of its own: the applied patch (or the next one) carries it,
       // so a patch costs one render, as before.
       this.snap = { ...this.snap, lastEventAt: now };
@@ -251,6 +310,34 @@ export class TimingStream {
       // Switching to or from a live source changes the delay in force.
       this.drain();
     });
+  }
+
+  /**
+   * Record each car's position at the sample's feed time. `arrivedAt` (wall ms) also feeds the
+   * feed-to-wall-clock offset; pass null to seed from a snapshot without touching the clock.
+   */
+  private recordPositions(pos: PositionTopic | null | undefined, arrivedAt: number | null) {
+    const t = parseUtc(pos?.Timestamp);
+    if (t == null) return;
+    if (arrivedAt != null) this.motion.noteArrival(t, arrivedAt);
+    // The live feed sends about a second of samples at a time. Use all of them when the backend
+    // passes them on; otherwise only the newest is known.
+    if (Array.isArray(pos?.Samples) && pos.Samples.length) {
+      for (const s of pos.Samples) {
+        const st = parseUtc(s?.Timestamp);
+        if (st == null || !s.Entries || typeof s.Entries !== "object") continue;
+        for (const [num, xy] of Object.entries(s.Entries)) {
+          if (Array.isArray(xy)) this.motion.push(num, st, xy[0], xy[1]);
+        }
+      }
+      return;
+    }
+    if (!pos?.Entries || typeof pos.Entries !== "object") return;
+    for (const [num, e] of Object.entries(pos.Entries)) {
+      if (!e || typeof e.X !== "number" || typeof e.Y !== "number") continue;
+      if (e.X === 0 && e.Y === 0) continue; // garage / no fix, as carPoints drops it
+      this.motion.push(num, t, e.X, e.Y);
+    }
   }
 
   private scheduleReconnect() {

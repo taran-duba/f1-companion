@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { carDescription, carLabel, carMarkers, fitView, mapSummary, mapView, outlinePath, placeLabels, sectorMarks, toView } from "@/lib/trackmap";
+import { carDescription, carLabel, carMarkers, fitView, mapSummary, mapView, outlinePath, placeLabels, sectorMarks, toPct, toView } from "@/lib/trackmap";
 import type { TimingState, TrackMap } from "@/lib/types";
 
 describe("sectorMarks", () => {
@@ -122,6 +122,17 @@ describe("carMarkers", () => {
 
   it("returns no view without outline or cars", () => {
     expect(mapView({})).toBeNull();
+  });
+
+  it("toPct places a feed point exactly where carMarkers puts the car", () => {
+    const s = state();
+    const view = mapView(s)!;
+    for (const c of carMarkers(s, view)) {
+      const e = s.Position!.Entries[c.num];
+      expect(toPct(view, e.X, e.Y)).toEqual([c.left, c.top]);
+    }
+    // Clamped to the box, like the markers.
+    expect(toPct(view, -1e9, 1e9)).toEqual([0, 0]);
   });
 });
 

@@ -9,6 +9,12 @@ export interface TelSample extends CarSample {
 }
 
 export const BUFFER_MS = 60_000;
+/**
+ * Live: how far past the playhead the chart keeps (and clips) full-rate history. The playhead
+ * trails the newest data by the smoothing buffer, so the server already has these samples; having
+ * them lets the line reach the chart's edge instead of ending a second or two short.
+ */
+export const AHEAD_MS = 3_000;
 export const SPEED_MAX = 350;
 export const RPM_MAX = 13_000;
 export const GAP_MS = 10_000;
@@ -135,6 +141,19 @@ export function visible(buf: TelSample[], windowMs: number): TelSample[] {
   let i = buf.length - 1;
   while (i > 0 && buf[i - 1].t >= cutoff) i--;
   return buf.slice(Math.max(0, i - 1));
+}
+
+/**
+ * The sample to read out at feed time `t` (the live playhead): the newest one not after it, so
+ * the numbers agree with the chart's right edge. Live, the buffer holds history past the
+ * playhead (AHEAD_MS), which must not show. With no playhead (replays) it is the newest sample.
+ * Before the first sample, the first.
+ */
+export function sampleAt(buf: TelSample[], t: number | null): TelSample | null {
+  if (!buf.length) return null;
+  if (t == null) return buf[buf.length - 1];
+  for (let i = buf.length - 1; i >= 0; i--) if (buf[i].t <= t) return buf[i];
+  return buf[0];
 }
 
 export type Channel = "speed" | "throttle" | "brake";

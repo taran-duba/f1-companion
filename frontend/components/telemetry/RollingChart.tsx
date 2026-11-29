@@ -1,5 +1,5 @@
 import { SlideG } from "./SlideG";
-import { areaPath, linePath, SPEED_MAX, summarise, visible, type TelSample } from "@/lib/telemetry";
+import { AHEAD_MS, areaPath, linePath, SPEED_MAX, summarise, visible, type TelSample } from "@/lib/telemetry";
 
 const W = 300;
 const H = 100;
@@ -60,7 +60,10 @@ export function RollingChart({
   /** Fit mode: the speed plot stretches to the height of the box (minimum 5rem). */
   fill?: boolean;
 }) {
-  const shown = visible(samples, windowMs);
+  // Live, the buffer holds up to AHEAD_MS of history past the playhead and SlideG shifts it so
+  // the playhead sits at the right edge; the extra on the left fills the space that shift opens.
+  // Off live there is nothing ahead and the extra points just fall outside the clipped box.
+  const shown = visible(samples, windowMs + AHEAD_MS);
   const summary = summarise(shown, windowMs, code);
   const ticks = compact ? SPEED_TICKS_COMPACT : SPEED_TICKS;
   const speedH = fill ? "h-full" : compact ? "h-16" : "h-36";

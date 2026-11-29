@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { OpenSources } from "../sources/OpenSources";
 import { useFit } from "@/lib/fit";
 import { useSelection } from "@/lib/selection";
@@ -13,6 +13,7 @@ import { EmptyState } from "../Panel";
 import { CarDot, CarLabel } from "./CarDot";
 import { MapLegend } from "./MapLegend";
 import { useBoxSize } from "./useBoxSize";
+import { useCarMotion } from "./useCarMotion";
 
 /** Tallest the map gets; width follows the circuit's aspect ratio. */
 const MAX_HEIGHT = 420;
@@ -43,6 +44,13 @@ export function TrackMap({ state, selected }: { state: TimingState; selected: st
   const qualifying = sessionKind(state) !== "race";
 
   const live = status?.source.kind === "live";
+  // Live: the cars are moved every frame along an interpolated path (see useCarMotion). Not for
+  // replays, which are already smooth to control, nor for reduced motion.
+  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const smooth = live && !reducedMotion;
+  const dotsRef = useRef<HTMLUListElement>(null);
+  const labelsRef = useRef<HTMLDivElement>(null);
+  useCarMotion(smooth, view, cars, [dotsRef, labelsRef]);
   const noPositionFeed = state.Feed ? !state.Feed.position : !state.Position;
   // A token that is set but whose position feed hasn't started yet falls through to the empty state below.
   if (live && noPositionFeed && !cars.length && status?.source.token_present !== true) {
@@ -204,15 +212,17 @@ export function TrackMap({ state, selected }: { state: TimingState; selected: st
         </div>
         <ul
           key={generation}
+          ref={dotsRef}
           aria-label="Cars on track, in race order" className="absolute inset-0 m-0 list-none p-0"
           style={{ containerType: "size" }}
         >
           {cars.map((c) => (
-            <CarDot key={c.num} car={c} selected={c.num === selected} onSelect={select} />
+            <CarDot key={c.num} car={c} selected={c.num === selected} smooth={smooth} onSelect={select} />
           ))}
         </ul>
         <div
           key={`labels-${generation}`}
+          ref={labelsRef}
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 z-30"
           style={{ containerType: "size" }}
@@ -220,7 +230,7 @@ export function TrackMap({ state, selected }: { state: TimingState; selected: st
           {cars.map((c, i) => {
             const side = sides.get(c.num);
             return side && labels[i].label ? (
-              <CarLabel key={c.num} car={c} selected={c.num === selected} label={labels[i].label} side={side} />
+              <CarLabel key={c.num} car={c} selected={c.num === selected} label={labels[i].label} side={side} smooth={smooth} />
             ) : null;
           })}
         </div>

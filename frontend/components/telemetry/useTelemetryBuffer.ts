@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, type TelemetryWindow } from "@/lib/api";
-import { anchorWindow, appendSample, BUFFER_MS, fromWindow, mergeBackfill, parseUtc, toSample, type TelSample } from "@/lib/telemetry";
-import { useStream } from "@/lib/store";
+import { AHEAD_MS, anchorWindow, appendSample, BUFFER_MS, fromWindow, mergeBackfill, parseUtc, toSample, type TelSample } from "@/lib/telemetry";
+import { useStream, useTimingStream } from "@/lib/store";
 import type { TimingState } from "@/lib/types";
 
 export interface TelemetryBuffer {
@@ -43,16 +43,28 @@ export function useTelemetryBuffer(state: TimingState, num: string): TelemetryBu
   if (utc !== seenUtc) {
     setSeenUtc(utc);
     const s = toSample(car, parseUtc(utc));
-    if (s) setSamples((b) => appendSample(b, s, BUFFER_MS));
+    if (s) {
+      setSamples((b) => {
+        // Live, the buffer already holds full-rate history up to AHEAD_MS past what is shown, so a
+        // shown sample that is older than its newest is just old news, not a seek. (A real seek
+        // remounts this hook: it is keyed on the stream generation.)
+        const last = b[b.length - 1];
+        if (last && s.t < last.t && s.t >= last.t - AHEAD_MS - 2_000) return b;
+        return appendSample(b, s, BUFFER_MS);
+      });
+    }
   }
 
   const utcRef = useRef(utc);
   const { delayMs } = useStream();
+  const stream = useTimingStream();
   const delayRef = useRef(delayMs);
+  const streamRef = useRef(stream);
   useEffect(() => {
     utcRef.current = utc;
     delayRef.current = delayMs;
-  }, [utc, delayMs]);
+    streamRef.current = stream;
+  }, [utc, delayMs, stream]);
 
   useEffect(() => {
     let cancelled = false;
@@ -86,8 +98,13 @@ export function useTelemetryBuffer(state: TimingState, num: string): TelemetryBu
             const anchor = anchorWindow(win, buf, fallback, 10 + delayS);
             if (anchor == null) return buf;
             let history = fromWindow(win, anchor);
+            // Live: keep history up to AHEAD_MS past the playhead (the chart clips what lies past
+            // it). Otherwise (replay with a delay, or the clock not started): nothing newer than
+            // what the page shows.
+            const head = streamRef.current?.playheadMs() ?? null;
             const shown = buf[buf.length - 1]?.t ?? newest;
-            if (delayS > 0 && shown != null) history = history.filter((s) => s.t <= shown);
+            if (head != null) history = history.filter((s) => s.t <= head + AHEAD_MS);
+            else if (delayS > 0 && shown != null) history = history.filter((s) => s.t <= shown);
             return mergeBackfill(history, buf, BUFFER_MS);
           });
           setError(null);
@@ -108,7 +125,14 @@ export function useTelemetryBuffer(state: TimingState, num: string): TelemetryBu
     };
 
     sync();
-    const id = setInterval(sync, RESYNC_MS);
+    // Live resyncs twice as often: the chart reads history ahead of the playhead, and that lead
+    // is only a few seconds, so a stale fetch would leave the line short of the edge.
+    let tick = 0;
+    const id = setInterval(() => {
+      tick++;
+      if (streamRef.current?.playheadMs() == null && tick % 2) return;
+      sync();
+    }, RESYNC_MS / 2);
     return () => {
       cancelled = true;
       clearInterval(id);
